@@ -21,21 +21,35 @@
     <p class="privacy">🔒 <span data-i18n="app.privacy"></span></p>
 
     <div class="sources" id="drop">
-      <article>
-        <h3 data-i18n="load.code.title"></h3>
-        <p data-i18n="load.code.desc"></p>
-        <button class="btn primary" id="pick-code" data-i18n="load.code.button"></button>
-        <p class="hint" data-i18n="load.code.hint"></p>
+      <article class="source-card source-featured">
+        <div class="source-head">
+          <span class="source-icon" aria-hidden="true">&gt;_</span>
+          <h3 data-i18n="load.code.title"></h3>
+        </div>
+        <ol class="steps">
+          <li><span data-i18n="load.code.step1"></span>
+            <div class="pathbox"><code id="code-path"></code><button class="btn small" id="copy-path" data-i18n="load.code.copy"></button></div></li>
+          <li><span data-i18n="load.code.step2"></span>
+            <button class="btn primary" id="pick-code" data-i18n="load.code.button"></button></li>
+          <li data-i18n="load.code.step3"></li>
+        </ol>
+        <p class="hint" data-i18n="load.code.desc"></p>
         <input type="file" id="in-code" webkitdirectory multiple hidden>
       </article>
-      <article>
-        <h3 data-i18n="load.ai.title"></h3>
+      <article class="source-card">
+        <div class="source-head">
+          <span class="source-icon" aria-hidden="true">✦</span>
+          <h3 data-i18n="load.ai.title"></h3>
+        </div>
         <p data-i18n="load.ai.desc"></p>
         <button class="btn primary" id="pick-ai" data-i18n="load.ai.button"></button>
         <input type="file" id="in-ai" accept=".zip,.json" hidden>
       </article>
-      <article>
-        <h3 data-i18n="load.json.title"></h3>
+      <article class="source-card">
+        <div class="source-head">
+          <span class="source-icon" aria-hidden="true">{ }</span>
+          <h3 data-i18n="load.json.title"></h3>
+        </div>
         <p data-i18n="load.json.desc"></p>
         <button class="btn" id="pick-json" data-i18n="load.json.button"></button>
         <input type="file" id="in-json" accept=".json" hidden>
@@ -50,7 +64,10 @@
     </div>
     <p class="status" id="status" aria-live="polite"></p>
     <p class="error" id="error" aria-live="polite"></p>
-    <button class="btn primary huge" id="go" disabled data-i18n="load.go"></button>
+    <div class="cta-row">
+      <button class="btn primary huge" id="go" disabled data-i18n="load.go"></button>
+      <button class="btn ghost-btn" id="demo" data-i18n="load.demo"></button>
+    </div>
     <footer><span data-i18n="app.disclaimer"></span> · <a href="https://github.com/nevzatius/claude-wrapped" rel="noopener">GitHub</a></footer>
   </main>
 

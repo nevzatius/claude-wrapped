@@ -1,1 +1,1 @@
-﻿{"name":"claude-wrapped","version":"0.1.0","type":"module","private":true,"scripts":{"scan":"node scan/scan.mjs","test":"node --test test/"},"license":"MIT"}
+﻿{"name":"claude-wrapped","version":"0.2.0","type":"module","private":true,"scripts":{"scan":"node scan/scan.mjs","test":"node --test test/core.test.js"},"license":"MIT"}

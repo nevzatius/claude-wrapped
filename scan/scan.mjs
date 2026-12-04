@@ -1,11 +1,11 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 // Claude Code -> wrapped-code.json (aggregate numbers only; no text, no paths).
 // Usage: node scan/scan.mjs [--year 2026] [--dir ~/.claude/projects] [--anon] [--out wrapped-code.json]
-import { createReadStream, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createBuilder } from '../src/core/summary.js';
-import { claudeCodeSession, lineSplitter, isSubagentPath } from '../src/core/claudecode.js';
+import { claudeCodeSession, claudeCodeHistory, applyStatsCache, sessionIdFromPath, lineSplitter, isSubagentPath } from '../src/core/claudecode.js';
 import { derive } from '../src/core/derive.js';
 import { pickHeroes, pickRoastTitle } from '../src/core/heroes.js';
 
@@ -15,7 +15,9 @@ const opt = (name, def) => {
   return i >= 0 && args[i + 1] ? args[i + 1] : def;
 };
 const year = Number(opt('--year', new Date().getFullYear()));
-const dir = opt('--dir', join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects'));
+const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
+const dir = opt('--dir', join(configDir, 'projects'));
+const rootDir = /[\\/]projects[\\/]?$/i.test(dir) ? dirname(dir) : dir;
 const out = opt('--out', 'wrapped-code.json');
 const anon = args.includes('--anon');
 
@@ -27,35 +29,56 @@ function walk(d, acc = []) {
     let st;
     try { st = statSync(p); } catch { continue; }
     if (st.isDirectory()) walk(p, acc);
-    else if (n.endsWith('.jsonl') && st.mtimeMs >= Date.UTC(year, 0, 1) - 86400000) acc.push(p);
+    else if (n.endsWith('.jsonl') && n !== 'history.jsonl' && st.mtimeMs >= Date.UTC(year, 0, 1) - 86400000) acc.push(p);
   }
   return acc;
 }
 
-function readFile(path, session) {
+function readLines(path, sink) {
   return new Promise((resolve) => {
-    const split = lineSplitter((l) => session.feedLine(l));
+    const split = lineSplitter((l) => sink.feedLine(l));
     createReadStream(path, { encoding: 'utf8', highWaterMark: 1 << 20 })
       .on('data', (c) => split.push(c))
-      .on('end', () => { split.end(); session.end(); resolve(); })
-      .on('error', () => { session.end(); resolve(); });
+      .on('end', () => { split.end(); sink.end(); resolve(); })
+      .on('error', () => { sink.end(); resolve(); });
   });
 }
 
 const files = walk(dir);
-if (!files.length) {
+const historyPath = join(rootDir, 'history.jsonl');
+const statsPath = join(rootDir, 'stats-cache.json');
+const hasHistory = existsSync(historyPath);
+const hasStats = existsSync(statsPath);
+
+if (!files.length && !hasHistory && !hasStats) {
   console.error(`No Claude Code transcripts found in ${dir}`);
   process.exit(1);
 }
 const builder = createBuilder({ year });
+const seenSessions = new Set();
 let i = 0;
 for (const f of files) {
   i += 1;
   if (process.stderr.isTTY) process.stderr.write(`\rReading ${i}/${files.length}`);
-  await readFile(f, claudeCodeSession(builder, { subagent: isSubagentPath(f) }));
+  const sub = isSubagentPath(f);
+  const pathSid = !sub ? sessionIdFromPath(f) : null;
+  if (pathSid) seenSessions.add(pathSid);
+  await readLines(f, claudeCodeSession(builder, { subagent: sub, onSessionId: (sid) => seenSessions.add(sid) }));
 }
 if (process.stderr.isTTY) process.stderr.write('\n');
+
+const seenDaysFromProjects = new Set(Object.keys(builder.summary.days));
+if (hasHistory) {
+  await readLines(historyPath, claudeCodeHistory(builder, { seenSessions, seenDays: seenDaysFromProjects }));
+}
+
 const summary = builder.finish();
+if (hasStats) {
+  try {
+    const cache = JSON.parse(readFileSync(statsPath, 'utf8'));
+    applyStatsCache(summary, cache, new Set(Object.keys(summary.days)));
+  } catch { /* skip unreadable cache */ }
+}
 if (anon) {
   const renamed = {};
   Object.entries(summary.projects).forEach(([k, v], n) => {

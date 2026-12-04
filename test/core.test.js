@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalize, countMatches, isShouting } from '../src/core/patterns.js';
 import { createBuilder, mergeSummaries } from '../src/core/summary.js';
-import { claudeCodeSession } from '../src/core/claudecode.js';
+import { claudeCodeSession, claudeCodeHistory, applyStatsCache } from '../src/core/claudecode.js';
 import { readClaudeAiExport } from '../src/core/claudeai.js';
 import { derive, prettyModel } from '../src/core/derive.js';
 import { pickHeroes, pickRoastTitle, HEROES } from '../src/core/heroes.js';
@@ -183,4 +183,114 @@ test('zip reader', async () => {
   assert.equal(listZip(zip).length, 2);
   const out = await readExportZip(zip);
   assert.equal(out['conversations.json'], '[{"a":"ğüş"}]');
+});
+
+test('projects/ + history.jsonl deduplicates sessionId and adds older prompts', () => {
+  const b = createBuilder({ year: 2026 });
+  const seenSessions = new Set();
+  const s = claudeCodeSession(b, { onSessionId: (sid) => seenSessions.add(sid) });
+  // One recent session from projects/ with sessionId = 'sess-recent'
+  s.feedLine(JSON.stringify({
+    type: 'user',
+    sessionId: 'sess-recent',
+    cwd: 'D:\\proj\\alpha',
+    timestamp: new Date(2026, 10, 10, 14, 0, 0).toISOString(),
+    message: { role: 'user', content: 'Build the dashboard please' },
+  }));
+  s.end();
+  assert.ok(seenSessions.has('sess-recent'));
+
+  const seenDays = new Set(Object.keys(b.summary.days));
+  const h = claudeCodeHistory(b, { seenSessions, seenDays });
+  const histLines = [
+    // Duplicate sessionId -> MUST be skipped
+    { display: 'Build the dashboard please', pastedContents: {}, timestamp: new Date(2026, 10, 10, 14, 0, 0).getTime(), project: 'D:\\proj\\alpha', sessionId: 'sess-recent' },
+    // Older deleted session in same year -> MUST be included (2 prompts in same session)
+    { display: 'LÜTFEN HATA YAPMA', pastedContents: {}, timestamp: new Date(2026, 2, 15, 2, 30, 0).getTime(), project: 'D:\\proj\\legacy', sessionId: 'sess-old-1' },
+    { display: 'teşekkürler!', pastedContents: {}, timestamp: new Date(2026, 2, 15, 2, 35, 0).getTime(), project: 'D:\\proj\\legacy', sessionId: 'sess-old-1' },
+    // Previous year -> MUST be ignored
+    { display: 'old year prompt', pastedContents: {}, timestamp: new Date(2025, 5, 1, 10, 0, 0).getTime(), project: 'D:\\proj\\ancient', sessionId: 'sess-2025' },
+  ];
+  histLines.forEach((o) => h.feedLine(JSON.stringify(o)));
+  h.end();
+
+  const sum = b.finish();
+  assert.equal(sum.userMessages, 3); // 1 from projects/ + 2 from older history session (duplicate skipped)
+  assert.equal(sum.conversations, 2); // sess-recent + sess-old-1
+  assert.equal(sum.days['2026-11-10'], 1); // not double-counted
+  assert.equal(sum.days['2026-03-15'], 2);
+  assert.equal(sum.roast.prayer, 1);
+  assert.equal(sum.roast.polite, 3); // "please" + "LÜTFEN" + "teşekkürler"
+  assert.ok(sum.projects.alpha && sum.projects.legacy && !sum.projects.ancient);
+  const d = derive(sum);
+  assert.ok(d.spanDays > 35); // recovers older span so codeNote won't fire unnecessarily
+  const json = JSON.stringify(sum);
+  assert.ok(!json.includes('Build the dashboard') && !json.includes('HATA YAPMA') && !json.includes('proj\\\\legacy'), 'no raw text or paths in summary');
+});
+
+test('stats-cache.json fills missing days without double-counting existing days', () => {
+  const b = createBuilder({ year: 2026 });
+  const s = claudeCodeSession(b);
+  s.feedLine(JSON.stringify({
+    type: 'user',
+    sessionId: 'sess-1',
+    cwd: 'D:\\proj\\alpha',
+    timestamp: new Date(2026, 10, 10, 12, 0, 0).toISOString(),
+    message: { role: 'user', content: 'hello' },
+  }));
+  s.end();
+  const sum = b.finish();
+  assert.equal(sum.days['2026-11-10'], 1);
+
+  const cache = {
+    version: 1,
+    dailyActivity: [
+      // Already covered by projects/ -> MUST be skipped
+      { date: '2026-11-10', messageCount: 25, sessionCount: 4, toolCallCount: 40 },
+      // Missing earlier day in 2026 -> MUST be added
+      { date: '2026-01-20', messageCount: 14, sessionCount: 2, toolCallCount: 18 },
+      // Different year -> MUST be ignored
+      { date: '2025-12-30', messageCount: 50, sessionCount: 5, toolCallCount: 10 },
+    ],
+    dailyModelTokens: [
+      // Already covered -> MUST be skipped
+      { date: '2026-11-10', tokensByModel: { 'claude-opus-4-5': 999999 } },
+      // Missing earlier day -> MUST be added
+      { date: '2026-01-20', tokensByModel: { 'claude-sonnet-4-5': 120000 } },
+    ],
+  };
+
+  applyStatsCache(sum, cache, new Set(Object.keys(sum.days)));
+  assert.equal(sum.days['2026-11-10'], 1); // unchanged!
+  assert.equal(sum.days['2026-01-20'], 14);
+  assert.equal(sum.days['2025-12-30'], undefined);
+  assert.equal(sum.userMessages, 15);
+  assert.equal(sum.conversations, 3); // 1 + 2
+  assert.equal(sum.tools.Other, 18);
+  assert.equal(sum.tokens.estimated, 120000);
+  assert.equal(sum.models['claude-opus-4-5'], undefined);
+  assert.equal(sum.models['claude-sonnet-4-5'], 1);
+});
+
+test('detects delegated external AI agents (Codex, Antigravity, Gemini) without leaking commands', () => {
+  const b = createBuilder({ year: 2026 });
+  const s = claudeCodeSession(b);
+  const t0 = new Date(2026, 10, 12, 15, 0, 0).toISOString();
+  const lines = [
+    { type: 'user', sessionId: 'del-1', cwd: 'D:\\proj\\x', timestamp: t0, message: { role: 'user', content: 'review it' } },
+    { type: 'assistant', timestamp: t0, message: { id: 'a1', model: 'claude-sonnet-4-5', content: [
+      { type: 'tool_use', name: 'Bash', input: { command: 'codex exec "secret prompt text"' } },
+      { type: 'tool_use', name: 'Bash', input: { command: 'agy chat "check ui"' } },
+      { type: 'tool_use', name: 'mcp__gemini__ask', input: { prompt: 'hello' } },
+      // File path mentioning codex should NOT be counted as a CLI call
+      { type: 'tool_use', name: 'Bash', input: { command: 'cat ./notes/codex-guide.md' } },
+    ] } },
+  ];
+  lines.forEach((o) => s.feedLine(JSON.stringify(o)));
+  s.end();
+  const sum = b.finish();
+  assert.deepEqual(sum.delegates, { Codex: 1, Antigravity: 1, Gemini: 1 });
+  const d = derive(sum);
+  assert.equal(d.delegates.length, 3);
+  assert.ok(!JSON.stringify(sum).includes('secret prompt text'), 'no command text in summary');
 });

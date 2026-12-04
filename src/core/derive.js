@@ -59,6 +59,7 @@ export function derive(s) {
 
   const tools = sortedEntries(s.tools);
   const toolCalls = tools.reduce((a, [, v]) => a + v, 0);
+  const delegates = sortedEntries(s.delegates);
   const web = tools.filter(([k]) => /web|fetch|browser|search/i.test(k)).reduce((a, [, v]) => a + v, 0);
 
   const codeUser = s.sources.code?.userMessages || 0;
@@ -122,6 +123,7 @@ export function derive(s) {
     harryPotters: (totalTokens * 0.75) / HARRY_POTTER_WORDS,
     tools: tools.map(([name, n]) => ({ name, n })),
     toolCalls,
+    delegates: delegates.map(([name, n]) => ({ name, n })),
     toolsPerMessage: total ? toolCalls / total : 0,
     webShare: toolCalls ? web / toolCalls : 0,
     subagents: s.subagents,

@@ -36,6 +36,7 @@ export function emptySummary(year) {
     tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, estimated: 0 },
     projects: {}, // label -> { messages, first, last }
     tools: {}, // tool name -> calls
+    delegates: {}, // external AI CLIs/MCPs invoked by Claude (Codex, Antigravity, Gemini...)
     subagents: 0,
     roast: {
       prayer: 0, fix: 0, fixChain: 0, insult: 0, bribe: 0, ultrathink: 0, polite: 0,
@@ -102,7 +103,7 @@ export function createBuilder({ year = new Date().getFullYear() } = {}) {
           }
         },
         // newMessage=false: another streamed block of a reply already counted
-        assistant(ms, { model = null, usage = null, tools = [], text = '', newMessage = true } = {}) {
+        assistant(ms, { model = null, usage = null, tools = [], delegates = [], text = '', newMessage = true } = {}) {
           if (!inYear(ms)) return;
           ensureCounted();
           if (newMessage) {
@@ -120,10 +121,11 @@ export function createBuilder({ year = new Date().getFullYear() } = {}) {
             s.tokens.estimated += Math.round(String(text).length / 4);
           }
           for (const t of tools) s.tools[t] = (s.tools[t] || 0) + 1;
+          for (const dg of delegates) s.delegates[dg] = (s.delegates[dg] || 0) + 1;
           if (text && countMatches('absolutelyRight', normalize(text)) > 0) s.roast.absolutelyRight += 1;
         },
         // tokens/models/tools of a sub-agent run (no user prompts of its own)
-        subagent(ms, { model = null, usage = null, tools = [] } = {}) {
+        subagent(ms, { model = null, usage = null, tools = [], delegates = [] } = {}) {
           if (!inYear(ms)) return;
           stamps.push(ms);
           if (model && !model.startsWith('<')) s.models[model] = (s.models[model] || 0) + 1;
@@ -134,6 +136,7 @@ export function createBuilder({ year = new Date().getFullYear() } = {}) {
             s.tokens.cacheWrite += usage.cache_creation_input_tokens || 0;
           }
           for (const t of tools) s.tools[t] = (s.tools[t] || 0) + 1;
+          for (const dg of delegates) s.delegates[dg] = (s.delegates[dg] || 0) + 1;
         },
         end() {
           if (!c.counted) return;
@@ -194,6 +197,7 @@ export function mergeSummaries(list) {
     addMap(out.models, s.models);
     addMap(out.tokens, s.tokens);
     addMap(out.tools, s.tools);
+    addMap(out.delegates, s.delegates);
     for (const [k, v] of Object.entries(s.roast)) {
       out.roast[k] = k === 'fixChain' ? Math.max(out.roast[k], v) : out.roast[k] + v;
     }
