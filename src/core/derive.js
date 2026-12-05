@@ -71,7 +71,7 @@ export function derive(s) {
   const topProject = [...projects].sort((a, b) => b.messages - a.messages)[0] || null;
   const longestProject = [...projects].sort((a, b) => b.days - a.days)[0] || null;
 
-  // "Comeback": a month with activity right after a quiet month (Apple-style)
+  // "Comeback": a month with activity right after a quiet month
   let comebackMonth = null;
   for (let i = 1; i < 12; i++) {
     const prevM = s.months[i - 1];

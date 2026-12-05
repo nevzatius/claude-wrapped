@@ -17,7 +17,7 @@ You are redesigning the visual layer of "Unofficial Claude Wrapped", a static, z
 - Mobile first: cards are 9:16 and must fit 375×667 without scrolling.
 
 **Direction**
-Warm, editorial and playful. Take inspiration from Spotify Wrapped 2025's bold type and color blocks and YouTube Recap's cards, but do not copy them. Big numbers, confident typography, CSS-only motion (count-ups already exist in JS).
+Warm, editorial and playful. Bold typography and confident color blocks, big numbers, CSS-only motion (count-ups already exist in JS).
 
 **Deliverables**
 1. A palette: base ink + paper + 6 card themes (`theme-ink/coral/mint/violet/sun/hot`) + one accent per hero (10 heroes: night, terminal, endless, spark, marathon, conductor, collector, frugal, explorer, weekend; current colors live in `src/core/heroes.js`, suggest new ones in `docs/DESIGN.md` and I will apply them).
