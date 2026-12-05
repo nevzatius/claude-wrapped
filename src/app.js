@@ -1,4 +1,4 @@
-import { t, setLang, getLang, fmtNum } from './i18n.js';
+import { t, setLang, getLang, fmtNum, fmtCompact } from './i18n.js';
 import { mergeSummaries } from './core/summary.js';
 import { derive } from './core/derive.js';
 import { pickHeroes, pickRoastTitle, HERO_BY_ID } from './core/heroes.js';
@@ -292,6 +292,7 @@ function startStory(index) {
   $('#party').hidden = true;
   root.hidden = false;
   root.innerHTML = `<div class="progress">${cards.map(() => '<i><b></b></i>').join('')}</div>
+    <button class="close-story" id="close-story" type="button" aria-label="${t('nav.close')}" title="${t('nav.close')}">✕</button>
     <div class="deck">
       <div class="story-aura" aria-hidden="true"><b class="blob b1"></b><b class="blob b2"></b><b class="blob b3"></b><b class="blob b4"></b></div>
       <div class="spark-layer" aria-hidden="true">${SPARKS_HTML}</div>
@@ -302,6 +303,13 @@ function startStory(index) {
     </div>
     <div class="story-foot"><span>${t('nav.hint')}</span><button class="link" id="restart">${t('nav.restart')}</button><button class="link" id="mute" aria-pressed="${isMuted()}">${isMuted() ? '🔇' : '🔊'}</button></div>`;
   state.story = { cards, index: -1, leaveTimer: null, walkTimer: null, moodTimer: null, petX: 78, boopIdx: 0 };
+  const closeStory = () => {
+    state.story?.cleanupCard?.();
+    stopMusic();
+    root.hidden = true;
+    $('#landing').hidden = false;
+  };
+  $('#close-story').onclick = (e) => { e.stopPropagation(); closeStory(); };
   $('#restart').onclick = (e) => { e.stopPropagation(); show(0); };
   $('#mute').onclick = (e) => {
     e.stopPropagation();
@@ -323,11 +331,31 @@ function startStory(index) {
     clearTimeout(state.story.moodTimer);
     state.story.moodTimer = setTimeout(() => { p.dataset.mood = prevMood; }, 1600);
   };
+  let tx = 0;
+  let ty = 0;
+  let swiped = false;
+  root.ontouchstart = (e) => {
+    if (e.touches.length !== 1) return;
+    tx = e.touches[0].clientX;
+    ty = e.touches[0].clientY;
+    swiped = false;
+  };
+  root.ontouchend = (e) => {
+    if (!e.changedTouches.length) return;
+    const dx = e.changedTouches[0].clientX - tx;
+    const dy = e.changedTouches[0].clientY - ty;
+    if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy)) {
+      swiped = true;
+      show(state.story.index + (dx < 0 ? 1 : -1));
+    }
+  };
   root.onclick = (e) => {
-    if (e.target.closest('button, a, canvas')) return;
+    if (swiped) { swiped = false; return; }
+    if (e.target.closest('button, a, canvas.share-preview')) return;
     const x = e.clientX / window.innerWidth;
     show(state.story.index + (x < 0.33 ? -1 : 1));
   };
+  state.story.close = closeStory;
   show(Math.min(index, cards.length - 1));
 }
 
@@ -416,7 +444,8 @@ function show(i) {
 
   updatePetAndAura(cards[i], prev >= 0);
   countUp(el);
-  cards[i].onShow?.(el);
+  state.story.cleanupCard?.();
+  state.story.cleanupCard = cards[i].onShow?.(el) || null;
   if (cards[i].id === 'final') setupFinal(el);
 }
 
@@ -445,6 +474,22 @@ async function setupFinal(el) {
       };
     }
   }
+  const copyBtn = el.querySelector('[data-act=copy-text]');
+  if (copyBtn) {
+    copyBtn.onclick = async (e) => {
+      e.stopPropagation();
+      const parts = [
+        `${t('app.title', { year: d.year })} · ${t(`hero.${picks.hero}.name`)}`,
+        `${fmtNum(d.userMessages)} ${t('c.totals.messages')} · ${fmtNum(Math.round(d.hours))} ${t('c.totals.hours')}`,
+        d.tokens.total ? `${fmtCompact(d.tokens.total)} tokens` : null,
+        roast ? t(`roast.${roastTitle}.name`) : null,
+        SITE,
+      ].filter(Boolean);
+      await navigator.clipboard.writeText(parts.join(' · ')).catch(() => {});
+      copyBtn.textContent = t('c.final.copiedText');
+      setTimeout(() => { copyBtn.textContent = t('c.final.copyText'); }, 2000);
+    };
+  }
   el.querySelector('[data-act=party]').onclick = (e) => { e.stopPropagation(); openParty(); };
 }
 
@@ -452,6 +497,7 @@ document.addEventListener('keydown', (e) => {
   if ($('#story').hidden || !state.story) return;
   if (e.key === 'ArrowRight' || e.key === ' ') show(state.story.index + 1);
   if (e.key === 'ArrowLeft') show(state.story.index - 1);
+  if (e.key === 'Escape') state.story.close?.();
 });
 
 // ---------- party ----------
@@ -484,10 +530,10 @@ function renderParty() {
       ${duo ? `<p class="duo">${t('party.duo', { title: `<b>${esc(duo)}</b>` })}</p>` : ''}
       ${people.length > 1 ? `
         <h2>${t('party.awards')}</h2>
-        <ul class="awards">${awards.map((a) => `<li style="--c:${HERO_BY_ID[a.winner.hero].color}"><span>${t(`award.${a.award}`)}</span><b>${esc(a.winner.nick)}</b><em>${fmtNum(a.value)}</em></li>`).join('')}</ul>
+        <ul class="awards">${awards.map((a, i) => `<li style="--c:${HERO_BY_ID[a.winner.hero].color}; --i:${i}"><span>${t(`award.${a.award}`)}</span><b>${esc(a.winner.nick)}</b><em>${fmtNum(a.value)}</em></li>`).join('')}</ul>
         <h2>${t('party.table')}</h2>
         <table class="board"><thead><tr><th>${t('col.nick')}</th><th>${t('col.hero')}</th><th>${t('col.messages')}</th><th>${t('col.hours')}</th><th>${t('col.tokens')}</th></tr></thead>
-        <tbody>${[...people].sort((a, b) => b.userMessages - a.userMessages).map((x) => `<tr${x === me ? ' class="me"' : ''}><td>${esc(x.nick)}</td><td>${heroName(x.hero)}</td><td>${fmtNum(x.userMessages)}</td><td>${fmtNum(x.hours)}</td><td>${fmtNum(x.tokensM)}</td></tr>`).join('')}</tbody></table>
+        <tbody>${[...people].sort((a, b) => b.userMessages - a.userMessages).map((x, i) => `<tr style="--i:${i}"${x === me ? ' class="me"' : ''}><td>${esc(x.nick)}</td><td>${heroName(x.hero)}</td><td>${fmtNum(x.userMessages)}</td><td>${fmtNum(x.hours)}</td><td>${fmtNum(x.tokensM)}</td></tr>`).join('')}</tbody></table>
         <p class="note">${t('party.note')}</p>` : ''}
       <button class="btn" id="back">${t('party.back')}</button>
     </div>`;

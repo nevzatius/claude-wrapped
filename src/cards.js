@@ -10,7 +10,7 @@ const big = (n, cls = '') => `<div class="big ${cls}" data-count="${n}">0</div>`
 
 // Inline emphasis helpers (always pass escaped strings or numbers)
 const hl = (v) => `<mark class="hl">${v}</mark>`;
-const pill = (v) => `<span class="in-pill">${v}</span>`;
+const num = (v) => `<strong class="em-num">${v}</strong>`;
 const ed = (v) => `<em class="ed-serif">${v}</em>`;
 const wavy = (v) => `<u class="wavy">${v}</u>`;
 const ghostWord = (txt) => `<div class="outline-bg" aria-hidden="true">${esc(txt)}</div>`;
@@ -122,17 +122,7 @@ const ART = {
     </g>
   </svg>`,
 
-  tokens: `<svg class="card-art art-tokens" viewBox="0 0 360 640" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-    <g class="float-a">
-      <rect x="44" y="80" width="32" height="32" rx="6" transform="rotate(24 60 96)" fill="none" stroke="currentColor" stroke-width="2.5" opacity=".22"/>
-      <rect x="122" y="64" width="20" height="20" rx="4" transform="rotate(-14 132 74)" fill="currentColor" opacity=".16"/>
-    </g>
-    <g class="pulse-slow" style="transform-origin:272px 104px">
-      <path d="M272 68l9 26 26 9-26 9-9 26-9-26-26-9 26-9z" fill="currentColor" opacity=".24"/>
-    </g>
-    <path class="wave-drift" d="M-40 640L72 486l76 72 96-112 156 194z" fill="currentColor" opacity=".1"/>
-    <path class="wave-drift rev" d="M-20 640L110 520l68 62 92-88 120 146z" fill="currentColor" opacity=".14"/>
-  </svg>`,
+  tokens: `<canvas class="token-sim" width="360" height="640" aria-hidden="true"></canvas>`,
 
   projects: `<svg class="card-art art-projects" viewBox="0 0 360 640" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
     <g class="float-a" opacity=".24">
@@ -219,6 +209,178 @@ const ART = {
 
 const GHOST_HEIGHTS = [28, 46, 34, 62, 42, 68, 38, 54, 30, 50, 40];
 
+// Real-time falling token waterfall that piles up into a mountain scaled to total tokens
+function runTokenMountain(cardEl, totalTokens) {
+  const cv = cardEl.querySelector('.token-sim');
+  if (!cv) return null;
+  const ctx = cv.getContext('2d');
+  const W = cv.width;
+  const H = cv.height;
+
+  // Scale mountain target height logarithmically: ~50K -> 16%, 10M -> 34%, 2B+ -> 56% of card
+  const logVal = Math.log10(Math.max(10000, totalTokens || 10000));
+  const scale = Math.max(0.16, Math.min(0.58, (logVal - 4) / 5.6 * 0.44 + 0.16));
+
+  const COLS = 72;
+  const colW = W / COLS;
+  const heights = new Float32Array(COLS);
+  const targetProfile = new Float32Array(COLS);
+  for (let i = 0; i < COLS; i++) {
+    const nx = (i / (COLS - 1)) * 2 - 1; // -1 .. 1
+    // Main central peak + secondary shoulder peak for natural mountain silhouette
+    const mainPeak = Math.exp(-(nx * nx) / 0.34);
+    const sidePeak = 0.52 * Math.exp(-((nx + 0.42) * (nx + 0.42)) / 0.16);
+    const rightRidge = 0.42 * Math.exp(-((nx - 0.48) * (nx - 0.48)) / 0.18);
+    targetProfile[i] = Math.min(1, Math.max(mainPeak, sidePeak, rightRidge) * 0.92 + 0.08) * (H * scale);
+  }
+
+  const totalMassGoal = targetProfile.reduce((a, b) => a + b, 0);
+  let depositedMass = 0;
+
+  const COLORS = ['#ffd23f', '#ff9a5c', '#ff6b4a', '#5ef0bb', '#f8f2e8'];
+  const drops = [];
+  const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduced) {
+    for (let i = 0; i < COLS; i++) heights[i] = targetProfile[i];
+    depositedMass = totalMassGoal;
+  }
+
+  const BAR_X = 34;
+  const BAR_Y = 58;
+  const BAR_W = W - 68;
+  const BAR_H = 10;
+
+  let raf = 0;
+  let running = true;
+  let frame = 0;
+
+  function relaxSand() {
+    const maxSlope = 4.2;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < COLS - 1; i++) {
+        const diff = heights[i] - heights[i + 1];
+        if (Math.abs(diff) > maxSlope) {
+          const move = (Math.abs(diff) - maxSlope) * 0.38 * Math.sign(diff);
+          heights[i] -= move;
+          heights[i + 1] += move;
+        }
+      }
+    }
+  }
+
+  function step() {
+    if (!running) return;
+    frame += 1;
+    const progress = Math.min(1, depositedMass / Math.max(1, totalMassGoal));
+
+    // Spawn falling token grains from the top dispenser bar while bar still has tokens
+    if (progress < 1) {
+      const spawnCount = Math.ceil(4 + scale * 9);
+      for (let s = 0; s < spawnCount; s++) {
+        // Bias horizontal spawn toward columns that still need height
+        const u = (Math.random() + Math.random()) * 0.5; // bell-ish 0..1
+        const jitter = (Math.random() - 0.5) * 0.32;
+        const normX = Math.max(0.03, Math.min(0.97, u + jitter));
+        const x = BAR_X + normX * BAR_W;
+        drops.push({
+          x,
+          y: BAR_Y + BAR_H + Math.random() * 8,
+          vx: (W * 0.5 - x) * 0.0025 + (Math.random() - 0.5) * 0.7,
+          vy: 3.8 + Math.random() * 3.6,
+          sz: 2.6 + Math.random() * 2.6,
+          c: COLORS[(frame + s) % COLORS.length],
+        });
+      }
+    }
+
+    ctx.clearRect(0, 0, W, H);
+
+    // 1. Draw top token reservoir bar (drains as mountain builds)
+    const remain = Math.max(0, 1 - progress);
+    ctx.fillStyle = 'rgba(248, 242, 232, 0.1)';
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(BAR_X, BAR_Y, BAR_W, BAR_H, 5);
+    else ctx.rect(BAR_X, BAR_Y, BAR_W, BAR_H);
+    ctx.fill();
+
+    if (remain > 0.005) {
+      const grad = ctx.createLinearGradient(BAR_X, 0, BAR_X + BAR_W, 0);
+      grad.addColorStop(0, '#ff6b4a');
+      grad.addColorStop(0.5, '#ffd23f');
+      grad.addColorStop(1, '#2fd39b');
+      ctx.fillStyle = grad;
+      const rw = BAR_W * remain;
+      const rx = BAR_X + (BAR_W - rw) * 0.5; // drains symmetrically toward center spout
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(rx, BAR_Y, rw, BAR_H, 5);
+      else ctx.rect(rx, BAR_Y, rw, BAR_H);
+      ctx.fill();
+    }
+
+    // 2. Update & draw falling token particles
+    for (let i = drops.length - 1; i >= 0; i--) {
+      const p = drops[i];
+      p.vy += 0.28;
+      p.x += p.vx;
+      p.y += p.vy;
+      const ci = Math.max(0, Math.min(COLS - 1, Math.floor(p.x / colW)));
+      const groundY = H - heights[ci];
+      if (p.y >= groundY) {
+        const gain = Math.min(4.6, Math.max(1.2, (targetProfile[ci] - heights[ci]) * 0.14 + 1.1));
+        if (heights[ci] < targetProfile[ci] * 1.06) {
+          heights[ci] += gain;
+          depositedMass += gain;
+        }
+        drops.splice(i, 1);
+        continue;
+      }
+      ctx.fillStyle = p.c;
+      ctx.globalAlpha = 0.72;
+      ctx.fillRect(p.x - p.sz * 0.5, p.y - p.sz * 0.5, p.sz, p.sz * 1.35);
+    }
+    ctx.globalAlpha = 1;
+
+    relaxSand();
+
+    // 3. Draw accumulated token mountain (back shadow ridge + glowing front pile)
+    const mGrad = ctx.createLinearGradient(0, H - H * scale, 0, H);
+    mGrad.addColorStop(0, 'rgba(255, 210, 63, 0.42)');
+    mGrad.addColorStop(0.45, 'rgba(255, 107, 74, 0.30)');
+    mGrad.addColorStop(1, 'rgba(47, 211, 155, 0.16)');
+
+    ctx.fillStyle = mGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, H);
+    for (let i = 0; i < COLS; i++) {
+      const cx = i * colW + colW * 0.5;
+      const cy = H - heights[i];
+      ctx.lineTo(cx, cy);
+    }
+    ctx.lineTo(W, H);
+    ctx.closePath();
+    ctx.fill();
+
+    // Glowing crest line along the mountain ridge
+    ctx.strokeStyle = 'rgba(255, 210, 63, 0.62)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i < COLS; i++) {
+      const cx = i * colW + colW * 0.5;
+      const cy = H - heights[i];
+      if (i === 0) ctx.moveTo(cx, cy);
+      else ctx.lineTo(cx, cy);
+    }
+    ctx.stroke();
+
+    if (progress < 1 || drops.length > 0) {
+      raf = requestAnimationFrame(step);
+    }
+  }
+
+  raf = requestAnimationFrame(step);
+  return () => { running = false; cancelAnimationFrame(raf); };
+}
+
 function bars(values, labels, { highlight = -1, cls = '', ghostBefore = 0, sqrtScale = false } = {}) {
   const max = Math.max(1, ...values);
   return `<div class="bars ${cls}">${values.map((v, i) => {
@@ -247,21 +409,21 @@ export function buildCards(d, picks, roastTitle, { roast = true } = {}) {
       ${d.hasCode && !d.hasAi && d.spanDays <= 35 ? `<p class="note">${t('c.intro.codeNote', { date: esc(fmtDate(d.firstDay)) })}</p>` : ''}`,
   });
 
-  // 2. TOTALS — Spring bounce big numbers + inline pill movie count
+  // 2. TOTALS — Staggered stat rows + clean emphasis movie count
   const movies = fmtNum(Math.max(1, Math.round(d.hours / 2)));
   cards.push({
     id: 'totals', theme: 'coral',
     art: `${ART.totals}${ribbons(t('c.totals.kicker').toUpperCase(), `${d.year} WRAPPED`)}${ghostWord('STATS')}`,
     html: `<p class="kicker">${t('c.totals.kicker')}</p>
       <div class="stack">
-        <div class="stat-row"><span class="stat-ico" aria-hidden="true">💬</span><div>${big(d.conversations, 'fx-spring')}<p class="label">${t('c.totals.conversations')}</p></div></div>
-        <div class="stat-row"><span class="stat-ico" aria-hidden="true">⚡</span><div>${big(d.userMessages, 'fx-spring')}<p class="label">${t('c.totals.messages')}</p></div></div>
-        <div class="stat-row"><span class="stat-ico" aria-hidden="true">⏱</span><div>${big(Math.round(d.hours), 'fx-spring')}<p class="label">${t('c.totals.hours')}</p></div></div>
+        <div class="stat-row" style="--i:0"><span class="stat-ico" aria-hidden="true">💬</span><div>${big(d.conversations, 'fx-spring')}<p class="label">${t('c.totals.conversations')}</p></div></div>
+        <div class="stat-row" style="--i:1"><span class="stat-ico" aria-hidden="true">⚡</span><div>${big(d.userMessages, 'fx-spring')}<p class="label">${t('c.totals.messages')}</p></div></div>
+        <div class="stat-row" style="--i:2"><span class="stat-ico" aria-hidden="true">⏱</span><div>${big(Math.round(d.hours), 'fx-spring')}<p class="label">${t('c.totals.hours')}</p></div></div>
       </div>
-      <p class="note joke-pill">${t('c.totals.joke', { movies: pill(esc(movies)) })}</p>`,
+      <p class="note joke-pill">${t('c.totals.joke', { movies: num(esc(movies)) })}</p>`,
   });
 
-  // 3. SPLIT — Terminal typewriter verdict + blinking cursor
+  // 3. SPLIT — Staggered side-by-side split boxes + terminal typewriter verdict
   if (d.hasAi && d.hasCode) {
     const pc = Math.round(d.codeShare * 100);
     const verdict = pc >= 65 ? 'c.split.verdictCode' : pc <= 35 ? 'c.split.verdictAi' : 'c.split.verdictMix';
@@ -269,13 +431,13 @@ export function buildCards(d, picks, roastTitle, { roast = true } = {}) {
       id: 'split', theme: 'mint',
       art: `${ART.split}${ribbons('CHAT ⇄ TERMINAL', 'CLAUDE.AI ⇄ CODE')}${ghostWord('VS')}`,
       html: `<p class="kicker">${t('c.split.kicker')}</p>
-        <div class="split"><div style="--w:${100 - pc}%"><b>${100 - pc}%</b><span>✦ ${t('c.split.ai')}</span></div>
-        <div style="--w:${pc}%"><b>${pc}%</b><span>&gt;_ ${t('c.split.code')}</span></div></div>
+        <div class="split"><div style="--w:${100 - pc}%; --i:0"><b>${100 - pc}%</b><span>✦ ${t('c.split.ai')}</span></div>
+        <div style="--w:${pc}%; --i:1"><b>${pc}%</b><span>&gt;_ ${t('c.split.code')}</span></div></div>
         <h2 class="display sm fx-type">${esc(t(verdict))}<span class="caret" aria-hidden="true">▌</span></h2>`,
     });
   }
 
-  // 4. QUIZ — Curtain word reveal
+  // 4. QUIZ — Curtain word reveal + staggered option buttons
   if (d.models.length >= 2) {
     const opts = d.models.slice(0, 4).map((m) => m.name).sort(() => Math.random() - 0.5);
     cards.push({
@@ -283,7 +445,7 @@ export function buildCards(d, picks, roastTitle, { roast = true } = {}) {
       art: `${ART.quiz}${ribbons(t('c.quiz.kicker').toUpperCase(), 'OPUS ✳ SONNET ✳ HAIKU')}${ghostWord('QUIZ')}`,
       html: `<p class="kicker">${t('c.quiz.kicker')}</p>
         <h2 class="display sm fx-curtain">${curtain(esc(t('c.quiz.title')))}</h2>
-        <div class="quiz">${opts.map((o) => `<button data-opt="${esc(o)}">${esc(o)}</button>`).join('')}</div>
+        <div class="quiz">${opts.map((o, i) => `<button style="--i:${i}" data-opt="${esc(o)}">${esc(o)}</button>`).join('')}</div>
         <p class="quiz-out lead"></p>`,
       onShow(el) {
         el.querySelectorAll('.quiz button').forEach((b) => {
@@ -318,22 +480,25 @@ export function buildCards(d, picks, roastTitle, { roast = true } = {}) {
     });
   }
 
-  // 6. TOKENS — Spring title + highlighter Harry Potter + pill cache + wavy ghost
+  // 6. TOKENS — Live falling token mountain simulation + clean inline numbers
   if (d.tokens.total > 0) {
     const hpNum = fmtNum(d.harryPotters, d.harryPotters < 10 ? 1 : 0);
     cards.push({
       id: 'tokens', theme: 'ink',
-      art: `${ART.tokens}${ribbons(`${fmtCompact(d.tokens.total)} TOKENS`, t('c.tokens.kicker').toUpperCase())}${ghostWord('TOKENS')}`,
+      art: `${ART.tokens}${ribbons(`${fmtCompact(d.tokens.total)} TOKENS`, t('c.tokens.kicker').toUpperCase())}`,
       html: `<p class="kicker">${t('c.tokens.kicker')}</p>
         <h2 class="display fx-spring">${t('c.tokens.title', { n: ed(esc(fmtCompact(d.tokens.total))) })}</h2>
         <p class="lead">${t('c.tokens.hp', { n: hl(esc(hpNum)) })}</p>
-        ${d.tokens.real ? `<p class="note">${t('c.tokens.cache', { pct: pill(Math.round(d.tokens.cacheShare * 100)) })}</p>` : ''}
+        ${d.tokens.real ? `<p class="note">${t('c.tokens.cache', { pct: num(Math.round(d.tokens.cacheShare * 100)) })}</p>` : ''}
         ${d.tokens.estimated ? `<p class="note">${t('c.tokens.estimated')}</p>` : ''}
         ${d.shortConversations ? `<p class="lead ghost">👻 ${t('c.tokens.ghost', { n: wavy(esc(fmtNum(d.shortConversations))) })}</p>` : ''}`,
+      onShow(el) {
+        return runTokenMountain(el, d.tokens.total);
+      },
     });
   }
 
-  // 7. PROJECTS — Curtain reveal + highlighted project names + pill counts
+  // 7. PROJECTS — Curtain reveal + staggered project boxes + clean counts
   if (d.projectCount) {
     cards.push({
       id: 'projects', theme: 'mint',
@@ -341,13 +506,13 @@ export function buildCards(d, picks, roastTitle, { roast = true } = {}) {
       html: `<p class="kicker">${t('c.projects.kicker')}</p>
         <h2 class="display sm fx-curtain">${curtain(t('c.projects.title', { n: ed(esc(d.projectCount)) }))}</h2>
         <div class="project-cards">
-          ${d.topProject ? `<p class="lead proj-box">${t('c.projects.top', { name: hl(`<b>${esc(d.topProject.name)}</b>`), n: pill(esc(fmtNum(d.topProject.messages))) })}</p>` : ''}
-          ${d.longestProject ? `<p class="lead proj-box">${t('c.projects.long', { name: hl(`<b>${esc(d.longestProject.name)}</b>`), days: pill(esc(d.longestProject.days)) })}</p>` : ''}
+          ${d.topProject ? `<p class="lead proj-box" style="--i:0">${t('c.projects.top', { name: hl(`<b>${esc(d.topProject.name)}</b>`), n: num(esc(fmtNum(d.topProject.messages))) })}</p>` : ''}
+          ${d.longestProject ? `<p class="lead proj-box" style="--i:1">${t('c.projects.long', { name: hl(`<b>${esc(d.longestProject.name)}</b>`), days: num(esc(d.longestProject.days)) })}</p>` : ''}
         </div>`,
     });
   }
 
-  // 8. CLOCK — Spring reveal + inline pill hour + highlighted percentage
+  // 8. CLOCK — Spring reveal + clean emphasized hour & percentage
   const clockLine = d.nightShare >= 0.15
     ? t('c.clock.night', { pct: hl(Math.round(d.nightShare * 100)) })
     : d.morningShare >= 0.25
@@ -357,20 +522,20 @@ export function buildCards(d, picks, roastTitle, { roast = true } = {}) {
     id: 'clock', theme: 'violet',
     art: `${ART.clock}${ribbons(fmtHour(d.peakHour), '24H RHYTHM')}${ghostWord(fmtHour(d.peakHour))}`,
     html: `<p class="kicker">${t('c.clock.kicker')}</p>
-      <h2 class="display sm fx-spring">${t('c.clock.title', { hour: pill(esc(fmtHour(d.peakHour))) })}</h2>
+      <h2 class="display sm fx-spring">${t('c.clock.title', { hour: hl(esc(fmtHour(d.peakHour))) })}</h2>
       ${bars(d.hourly, d.hourly.map((_, i) => (i % 6 === 0 ? String(i) : '')), { highlight: d.peakHour, cls: 'hours' })}
       <p class="lead">${clockLine}</p>`,
   });
 
-  // 9. STREAK — Stamp slam + pill active days + highlighted busiest day
+  // 9. STREAK — Stamp slam + clean active days + highlighted busiest day
   cards.push({
     id: 'streak', theme: 'coral',
     art: `${ART.streak}${ribbons(`${d.streak.length} DAYS`, t('c.streak.kicker').toUpperCase())}${ghostWord('STREAK')}`,
     html: `<p class="kicker">${t('c.streak.kicker')}</p>
       ${big(d.streak.length, 'streak-num fx-spring')}<h2 class="display sm fx-stamp">${esc(t('c.streak.title', { n: d.streak.length }))}</h2>
       ${d.streak.start ? `<p class="note range-pill">${esc(t('c.streak.range', { start: fmtDate(d.streak.start), end: fmtDate(d.streak.end) }))}</p>` : ''}
-      <p class="lead">${t('c.streak.days', { n: pill(esc(fmtNum(d.activeDays))) })}</p>
-      ${d.busiestDay ? `<p class="lead">${t('c.streak.busiest', { date: hl(esc(fmtDate(d.busiestDay.day))), n: pill(esc(fmtNum(d.busiestDay.messages))) })}</p>` : ''}`,
+      <p class="lead">${t('c.streak.days', { n: num(esc(fmtNum(d.activeDays))) })}</p>
+      ${d.busiestDay ? `<p class="lead">${t('c.streak.busiest', { date: hl(esc(fmtDate(d.busiestDay.day))), n: num(esc(fmtNum(d.busiestDay.messages))) })}</p>` : ''}`,
   });
 
   // 10. MONTHS — Curtain reveal + highlighted peak month + wavy comeback
@@ -389,7 +554,7 @@ export function buildCards(d, picks, roastTitle, { roast = true } = {}) {
     });
   }
 
-  // 11. TOOLS — Terminal typewriter + blinking cursor + pill sub-agent count
+  // 11. TOOLS — Terminal typewriter + blinking cursor + clean sub-agent count
   if (d.toolCalls) {
     const top = d.tools.slice(0, 6);
     const delegates = (d.delegates || []).slice(0, 5);
@@ -400,17 +565,17 @@ export function buildCards(d, picks, roastTitle, { roast = true } = {}) {
         <p class="kicker">${t('c.tools.kicker')}</p>
         <h2 class="display sm fx-type">${esc(t('c.tools.title', { n: fmtNum(d.toolCalls) }))}<span class="caret" aria-hidden="true">▌</span></h2>
         <ul class="chips">${top.map((x, i) => `<li style="--i:${i}"><b>${esc(x.name)}</b> <span>${fmtNum(x.n)}</span></li>`).join('')}</ul>
-        ${d.subagents ? `<p class="lead">${t('c.tools.agents', { n: pill(esc(fmtNum(d.subagents))) })}</p>` : ''}
-        ${delegates.length ? `<div class="delegates-box"><p class="note">${t('c.tools.delegates')}</p><ul class="chips delegate-chips">${delegates.map((x, i) => `<li style="--i:${i}">✦ <b>${esc(x.name)}</b> <span>${fmtNum(x.n)}</span></li>`).join('')}</ul></div>` : ''}`,
+        ${d.subagents ? `<p class="lead">${t('c.tools.agents', { n: num(esc(fmtNum(d.subagents))) })}</p>` : ''}
+        ${delegates.length ? `<div class="delegates-box"><p class="note">${t('c.tools.delegates')}</p><ul class="chips delegate-chips">${delegates.map((x, i) => `<li style="--i:${i + top.length}">✦ <b>${esc(x.name)}</b> <span>${fmtNum(x.n)}</span></li>`).join('')}</ul></div>` : ''}`,
     });
   }
 
-  // 12. ROAST — Stamp slam badge + quote bubble + highlighter counts
+  // 12. ROAST — Stamp slam badge + quote bubble + staggered ledger rows
   if (roast) {
     const r = d.roast;
     const rows = ['prayer', 'shout', 'fix', 'fixChain', 'bribe', 'ultrathink', 'insult', 'polite', 'absolutelyRight'];
     const rawN = fmtNum(r[{ prayer: 'prayer', shouter: 'shout', briber: 'bribe', ultrathinker: 'ultrathink', fixer: 'fix', savage: 'insult' }[roastTitle] || 'polite']);
-    const vars = { n: hl(esc(rawN)), chain: pill(esc(r.fixChain)), pct: hl(Math.round(r.politeRate * 100)) };
+    const vars = { n: hl(esc(rawN)), chain: num(esc(r.fixChain)), pct: hl(Math.round(r.politeRate * 100)) };
     cards.push({
       id: 'roast', theme: 'hot',
       art: `${ART.roast}${ribbons('ROAST MODE 🔥', t('c.roast.kicker').toUpperCase())}${ghostWord('ROAST')}`,
@@ -421,10 +586,10 @@ export function buildCards(d, picks, roastTitle, { roast = true } = {}) {
     });
   }
 
-  // 13. HERO — Cinematic letter-lock + shimmer sweep + inline pills
+  // 13. HERO — Cinematic letter-lock + shimmer sweep + clean emphasized numbers
   const hero = HERO_BY_ID[picks.hero];
   const heroVars = Object.fromEntries(
-    Object.entries(picks.vars).map(([k, v]) => [k, pill(esc(k === 'pct' ? v : fmtNum(v)))]),
+    Object.entries(picks.vars).map(([k, v]) => [k, num(esc(k === 'pct' ? v : fmtNum(v)))]),
   );
   cards.push({
     id: 'hero', theme: 'hero', color: hero.color,
@@ -436,16 +601,17 @@ export function buildCards(d, picks, roastTitle, { roast = true } = {}) {
       <p class="note side-pill">${t('c.hero.side', { name: ed(esc(t(`hero.${picks.sidekick}.name`))) })}</p>`,
   });
 
-  // 14. FINAL — Curtain reveal + share card
+  // 14. FINAL — Curtain reveal + staggered action buttons
   cards.push({
     id: 'final', theme: 'final', color: hero.color, interactive: true,
     art: `${ART.final}${ribbons(`WRAPPED ${d.year}`, 'SHARE YOUR RECAP')}`,
     html: `<p class="kicker">${t('c.final.kicker')}</p>
       <canvas class="share-preview" width="1080" height="1920"></canvas>
       <div class="actions">
-        <button class="btn primary" data-act="download">${t('c.final.download')}</button>
-        <button class="btn" data-act="share" hidden>${t('c.final.share')}</button>
-        <button class="btn" data-act="party">${t('c.final.party')}</button>
+        <button class="btn primary" style="--i:0" data-act="download">${t('c.final.download')}</button>
+        <button class="btn" style="--i:1" data-act="copy-text">${t('c.final.copyText')}</button>
+        <button class="btn" style="--i:2" data-act="share" hidden>${t('c.final.share')}</button>
+        <button class="btn" style="--i:3" data-act="party">${t('c.final.party')}</button>
       </div>`,
   });
 
