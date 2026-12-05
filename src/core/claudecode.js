@@ -8,13 +8,13 @@ const SKIP_PREFIXES = ['<command-', '<local-command', '<system-reminder', '<bash
 
 // Detect when Claude invokes another AI CLI/agent via Bash, MCP, or Agent tool.
 const DELEGATE_CMDS = [
-  ['Codex', /(?:^|[;&|\n]\s*)(?:npx\s+(?:-y\s+)?)?(?:@openai\/)?codex(?:\s|$)/i],
-  ['Antigravity', /(?:^|[;&|\n]\s*)(?:antigravity|agy)(?:\s|$)/i],
-  ['Gemini CLI', /(?:^|[;&|\n]\s*)(?:npx\s+(?:-y\s+)?)?(?:@google\/)?gemini(?:\s|$)/i],
-  ['Aider', /(?:^|[;&|\n]\s*)aider(?:\s|$)/i],
-  ['OpenCode', /(?:^|[;&|\n]\s*)opencode(?:\s|$)/i],
-  ['Cursor', /(?:^|[;&|\n]\s*)cursor-agent(?:\s|$)/i],
-  ['Ollama', /(?:^|[;&|\n]\s*)ollama\s+run(?:\s|$)/i],
+  ['Codex', /(?:^|[;&|\n"'\/\\(\s])(?:@openai\/)?codex(?:\.(?:exe|cmd|ps1))?(?=\s+(?:exec|chat|review|run|--|-|"|')|\s*$)/i],
+  ['Antigravity', /(?:^|[;&|\n"'\/\\(\s])(?:antigravity|agy)(?:\.(?:exe|cmd|ps1))?(?=\s+(?:chat|run|ask|exec|agent|serve|version|--|-|"|')|\s*$)/i],
+  ['Gemini CLI', /(?:^|[;&|\n"'\/\\(\s])(?:@google\/)?gemini(?:\.(?:exe|cmd|ps1))?(?=\s+(?:-p|--prompt|chat|run|--|-|"|')|\s*$)/i],
+  ['Aider', /(?:^|[;&|\n"'\/\\(\s])aider(?:\.(?:exe|cmd|ps1))?(?=\s+(?:--|-|"|')|\s*$)/i],
+  ['OpenCode', /(?:^|[;&|\n"'\/\\(\s])opencode(?:\.(?:exe|cmd|ps1))?(?=\s+(?:run|--|-|"|')|\s*$)/i],
+  ['Cursor', /(?:^|[;&|\n"'\/\\(\s])cursor-agent(?:\.(?:exe|cmd|ps1))?(?=\s|$)/i],
+  ['Ollama', /\bollama\s+run\b/i],
 ];
 
 const DELEGATE_MCP = [
